@@ -1045,6 +1045,14 @@
       .cart-remove { justify-self: start; }
       .modal-card { max-height: calc(100dvh - 36px); overflow: auto; }
     }
+    /* Mobile immersive view: preserve panel layout and state while hidden. */
+    @media (max-width: 780px) {
+      body.mobile-gui-hidden :is(.hud, .details, .search-panel, .purchase-panel,
+        .nav, .controls, .mobile-current-purchase, .tooltip, .object-context-menu) {
+        visibility: hidden !important;
+        pointer-events: none !important;
+      }
+    }
   </style>
 </head>
 <body>
@@ -1443,11 +1451,23 @@
       return window.innerWidth <= MOBILE_BREAKPOINT;
     }
 
+    function setMobileGuiHidden(hidden) {
+      document.body.classList.toggle('mobile-gui-hidden', hidden && isMobileLayout());
+      state.hover = null;
+      state.hoverLookupToken += 1;
+      tooltip.classList.remove('visible');
+      hideObjectContextMenu();
+      if (hidden && document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      if (!hidden) positionNavigationControls();
+    }
+
     const WELCOME_DISMISSED_STORAGE_KEY = 'internet_universe_hide_welcome';
 
     function setWelcomePlatformInstructions() {
       welcomePlatformInstructions.textContent = isMobileLayout()
-        ? 'You can navigate around the universe by dragging your finger and using the controls at the top. Long pressing on an object allows you to see information about it. Tapping on a galaxy or solar system allows you to look around inside it.'
+        ? 'You can navigate around the universe by dragging your finger and using the controls at the top. Long pressing on an object allows you to see information about it. Tapping on a galaxy or solar system allows you to look around inside it. Tap empty space to hide the interface; tap again or drag to bring it back.'
         : 'You can navigate around the universe using the mouse or trackpad and the controls on the top left. Hovering over an object allows you to see information about it. Clicking on a galaxy or solar system allows you to look around inside it.';
     }
 
@@ -3484,6 +3504,7 @@
 
     const touchState = {
       active: false,
+      startedHidden: false,
       moved: false,
       longPressed: false,
       startX: 0,
@@ -3618,7 +3639,9 @@
       if (!isMobileLayout() || e.touches.length !== 1) return;
       e.preventDefault();
       const touch = e.touches[0];
+      if (!isCanvasTopmostAt(touch.clientX, touch.clientY)) return;
       touchState.active = true;
+      touchState.startedHidden = document.body.classList.contains('mobile-gui-hidden');
       touchState.moved = false;
       touchState.longPressed = false;
       touchState.startX = touch.clientX;
@@ -3631,7 +3654,7 @@
 
       clearTouchLongPressTimer();
       touchState.timer = window.setTimeout(() => {
-        if (!touchState.active || touchState.moved) return;
+        if (!touchState.active || touchState.moved || touchState.startedHidden) return;
         const target = hitTest(touchState.startX, touchState.startY);
         if (!target) return;
         touchState.longPressed = true;
@@ -3652,6 +3675,9 @@
 
       if (Math.hypot(totalDx, totalDy) > 8) {
         touchState.moved = true;
+        if (touchState.startedHidden && document.body.classList.contains('mobile-gui-hidden')) {
+          setMobileGuiHidden(false);
+        }
         state.clickMoved = true;
         clearTouchLongPressTimer();
       }
@@ -3673,9 +3699,12 @@
       state.dragging = false;
       canvas.classList.remove('dragging');
 
-      if (!touchState.moved && !touchState.longPressed) {
+      if (touchState.startedHidden) {
+        if (document.body.classList.contains('mobile-gui-hidden')) setMobileGuiHidden(false);
+      } else if (!touchState.moved && !touchState.longPressed) {
         const target = hitTest(touchState.startX, touchState.startY);
-        enterObject(target);
+        if (target) enterObject(target);
+        else setMobileGuiHidden(true);
       }
 
       touchState.active = false;
@@ -3765,6 +3794,7 @@
     setInterval(renderCart, 1000);
 
     window.addEventListener('resize', () => {
+      if (!isMobileLayout()) document.body.classList.remove('mobile-gui-hidden');
       resize();
       if (welcomeModal.classList.contains('visible')) {
         setWelcomePlatformInstructions();
